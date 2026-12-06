@@ -1,6 +1,6 @@
 name: Publish playtest
 
-run-name: Playtest ${{ inputs.source_branch }}
+run-name: Playtest ${{ inputs.source_branch || github.event.client_payload.source_branch }}
 
 on:
   workflow_dispatch:
@@ -11,25 +11,30 @@ on:
         default: main
         type: string
 
+  repository_dispatch:
+    types:
+      - deploy-playtest
+
 permissions:
   contents: read
 
-# One selected build at a time; never cancel an active deployment or live smoke.
-concurrency:
-  group: playtest-site
-  cancel-in-progress: false
+env:
+  SOURCE_BRANCH: ${{ inputs.source_branch || github.event.client_payload.source_branch }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    concurrency:
+      group: playtest-build
+      cancel-in-progress: true
     outputs:
       source_sha: ${{ steps.source.outputs.sha }}
     steps:
       - name: Resolve the selected public source branch
         id: source
         env:
-          SOURCE_BRANCH: ${{ inputs.source_branch }}
+          SOURCE_BRANCH: ${{ env.SOURCE_BRANCH }}
         run: |
           set -euo pipefail
           git check-ref-format "refs/heads/$SOURCE_BRANCH"
@@ -65,7 +70,7 @@ jobs:
         working-directory: source
         env:
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
-          SOURCE_BRANCH: ${{ inputs.source_branch }}
+          SOURCE_BRANCH: ${{ env.SOURCE_BRANCH }}
         run: |
           set -euo pipefail
           test -s dist-single/index.html
@@ -89,6 +94,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     continue-on-error: true
+    concurrency:
+      group: playtest-build
+      cancel-in-progress: true
     steps:
       - name: Checkout the selected game revision
         uses: actions/checkout@v4
@@ -127,14 +135,17 @@ jobs:
           retention-days: 14
 
   deploy:
-    needs: build
+    needs: [build, quality]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: playtest-deploy
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
     environment:
-      name: github-pages
+      name: playtest-pages
       url: ${{ steps.deployment.outputs.page_url }}
     outputs:
       page_url: ${{ steps.deployment.outputs.page_url }}
